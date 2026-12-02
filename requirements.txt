@@ -1,0 +1,5 @@
+edi-835-parser==1.8.0
+numpy>=2,<3
+pandas>=2.0.3,<3
+streamlit>=1.40,<2
+pytest>=8,<10

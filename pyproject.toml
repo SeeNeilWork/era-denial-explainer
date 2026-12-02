@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "era-denial-explainer"
+version = "1.0.0"
+description = "Plain-English explainer for synthetic X12 835 remittance denials"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Neil Criscuolo" }]
+dependencies = [
+    "edi-835-parser==1.8.0",
+    "numpy>=2,<3",
+    "pandas>=2.0.3,<3",
+    "streamlit>=1.40,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[tool.setuptools.packages.find]
+include = ["era_explainer*"]
