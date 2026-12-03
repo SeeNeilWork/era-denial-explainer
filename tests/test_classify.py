@@ -23,6 +23,7 @@ from era_explainer.classify import (
 )
 from era_explainer.codes import CARC_CODES, CODE_LIST_RETRIEVED, RARC_CODES
 from era_explainer.parse_remit import parse_text
+from era_explainer.summarize import summarize
 from tests.edi_factory import remittance
 
 
@@ -183,6 +184,49 @@ def test_claim_level_denial_is_not_also_an_underpayment():
     line = remit.claims[0].service_lines[0]
     assert line.underpayment is None
     assert remit.claims[0].adjustments[0].payer_risk is True
+
+
+def _reversal_text(status: str = "22") -> str:
+    return remittance(
+        [
+            f"CLP*FAKE-CLM-2005*{status}*-150.00*-95.00*0.00*CI*FAKEICN2005",
+            "NM1*QC*1*SAMPLE*TAYLOR****MI*FAKE2005",
+            "SVC*HC:99214*-150.00*-95.00**1",
+            "CAS*CO*45*-55.00",
+            "AMT*B6*-95.00",
+        ],
+        payment="-95.00",
+    )
+
+
+@pytest.mark.parametrize("status", ["22", "1"])
+def test_reversal_is_not_an_underpayment(status):
+    """A takeback has negative paid and allowed. It is not a $190 shortfall.
+
+    Status 22 is the reversal code. Status 1 with negative amounts covers a
+    payer that reverses without using 22.
+    """
+    remit = classify_remittance(parse_text(_reversal_text(status)))
+    claim = remit.claims[0]
+    line = claim.service_lines[0]
+    assert claim.status_code == status
+    assert line.allowed == Decimal("-95.00")
+    assert line.underpayment is None
+    summary = summarize([remit])
+    assert summary.underpayment_at_risk == Decimal("0.00")
+    assert summary.money_at_risk == Decimal("0.00")
+
+
+def test_reversal_does_not_change_the_sample_totals():
+    reversal = classify_remittance(parse_text(_reversal_text()))
+    samples = summarize(load_all_samples())
+    combined = summarize(load_all_samples() + [reversal])
+    assert samples.billed == Decimal("1650.00")
+    assert samples.paid == Decimal("466.00")
+    assert samples.money_at_risk == Decimal("755.00")
+    assert samples.patient_balance == Decimal("99.00")
+    assert combined.underpayment_at_risk == samples.underpayment_at_risk == Decimal("40.00")
+    assert combined.money_at_risk == samples.money_at_risk
 
 
 def test_low_allowed_with_only_deductible_is_an_underpayment():

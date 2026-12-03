@@ -36,6 +36,7 @@ WRITE_OFF = "write off"
 REVIEW = "review"
 
 COST_SHARE_CARCS = {"1", "2", "3"}
+REVERSAL_STATUS = "22"  # CLP02: reversal of previous payment
 UNDERPAYMENT_LABEL = "Possible underpayment vs fake fee schedule"
 
 _NEGATIVE = (
@@ -425,10 +426,15 @@ def _line_is_denied(line: ServiceLine, claim: Claim) -> bool:
 def find_underpayment(line: ServiceLine, claim: Claim) -> Underpayment | None:
     """Flag a paid-or-allowed line that sits below the fake fee schedule.
 
-    A denial is not an underpayment. The fake schedule is not a contract.
+    A denial is not an underpayment. Neither is a reversal (claim status 22,
+    or a negative paid or allowed amount): comparing a takeback to the
+    schedule would report the whole reversed amount as a shortfall. The fake
+    schedule is not a contract.
     """
     expected = expected_allowed(line.procedure)
     if expected is None or line.allowed is None:
+        return None
+    if claim.status_code == REVERSAL_STATUS or line.paid < 0 or line.allowed < 0:
         return None
     if _line_is_denied(line, claim):
         return None
