@@ -133,7 +133,15 @@ def _selection(choice, specs, upload):
             text = _decode_upload(upload.getvalue())
             remit = classify_remittance(parse_text(text, source_name=upload.name))
         except RemitParseError as exc:
-            st.error(str(exc))
+            st.error(f"{upload.name} could not be read as an 835. {exc}")
+            return None, "", ""
+        except Exception as exc:  # noqa: BLE001 - show any other failure plainly
+            st.error(
+                f"Something went wrong while reading {upload.name} "
+                f"({type(exc).__name__}: {exc}). The file may use an 835 layout "
+                "this app does not handle. Try a sample file, or check the "
+                "upload is a single 835 transaction set."
+            )
             return None, "", ""
         return (
             [remit],

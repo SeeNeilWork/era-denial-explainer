@@ -150,6 +150,88 @@ def test_garbage_is_rejected(tmp_path):
         parse_path(path)
 
 
+_SIMPLE_CLAIM = [
+    "CLP*FAKE-CLM-2101*1*100.00*60.00*40.00*CI*FAKEICN2101",
+    "NM1*QC*1*SAMPLE*TAYLOR****MI*FAKE2101",
+    "SVC*HC:99213*100.00*60.00**1",
+    "CAS*PR*1*40.00",
+    "AMT*B6*100.00",
+]
+
+
+def _simple_remittance() -> str:
+    return remittance(_SIMPLE_CLAIM, payment="60.00")
+
+
+def _assert_readable(error: pytest.ExceptionInfo) -> str:
+    message = str(error.value)
+    assert message.strip()
+    assert "Traceback" not in message
+    assert "AssertionError" not in message
+    return message
+
+
+def test_missing_payer_is_a_clear_error():
+    text = _simple_remittance().replace("N1*PR*FAKE TEST PLAN*XV*99909~\n", "")
+    assert "N1*PR" not in text
+    with pytest.raises(RemitParseError) as error:
+        parse_text(text)
+    assert "payer" in _assert_readable(error)
+    assert "N1*PR" in str(error.value)
+
+
+def test_st_and_se_only_is_a_clear_error():
+    with pytest.raises(RemitParseError) as error:
+        parse_text("ST*835*0001~\nSE*2*0001~\n")
+    _assert_readable(error)
+
+
+def test_terminator_declared_in_isa_is_used():
+    text = _simple_remittance().replace("~", "!")
+    assert "~" not in text
+    remit = parse_text(text)
+    assert remit.payer == "FAKE TEST PLAN"
+    assert remit.claims[0].service_lines[0].paid == Decimal("60.00")
+    assert [(item.carc, item.amount) for item in remit.claims[0].service_lines[0].adjustments] == [
+        ("1", Decimal("40.00"))
+    ]
+
+
+def test_other_terminator_without_isa_is_a_clear_error():
+    lines = _simple_remittance().replace("~", "!").splitlines()
+    text = "\n".join(line for line in lines if not line.startswith("ISA*"))
+    with pytest.raises(RemitParseError) as error:
+        parse_text(text)
+    assert "segments end" in _assert_readable(error)
+
+
+def test_two_transaction_sets_are_rejected():
+    lines = _simple_remittance().splitlines()
+    st = next(index for index, line in enumerate(lines) if line.startswith("ST*"))
+    se = next(index for index, line in enumerate(lines) if line.startswith("SE*"))
+    second = [line.replace("9001", "9002") for line in lines[st : se + 1]]
+    text = "\n".join(lines[: se + 1] + second + lines[se + 1 :])
+    with pytest.raises(RemitParseError) as error:
+        parse_text(text)
+    message = _assert_readable(error)
+    assert "2 transaction sets" in message
+    assert "one transaction set per file" in message
+
+
+def test_library_assertion_becomes_remit_parse_error():
+    """A claim with no NM1*QC patient trips an assert inside the library."""
+    text = remittance(
+        [
+            "CLP*FAKE-CLM-2102*1*100.00*100.00*0.00*CI*FAKEICN2102",
+            "SVC*HC:99213*100.00*100.00**1",
+        ],
+        payment="100.00",
+    )
+    with pytest.raises(RemitParseError) as error:
+        parse_text(text)
+    _assert_readable(error)
+
+
 def test_money_rounds_half_up():
     assert money("10.005") == Decimal("10.01")
     assert money(10) == Decimal("10.00")

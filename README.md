@@ -143,7 +143,7 @@ GitHub Actions installs the package with `pip install -e ".[dev]"` and runs that
 - It does not price a claim against a real contract. The underpayment flag is a demo of the comparison, using a fake schedule.
 - It does not decide an appeal. The action is a rule of thumb from the group code and the CARC. A real next step depends on the contract, the authorization file, and timely-filing proof, which are not in the 835.
 - It describes a small code list, not the full X12 lists.
-- It reads one transaction set per file. A second `ST` in the same file is a gap in the underlying parser and is not reassembled here.
+- It reads one transaction set per file. A file with a second `ST` is rejected with a message asking for one transaction set per upload; it is not split or merged.
 - It does not read provider-level adjustments (`PLB`), interest, or every 835 segment. Claim-level CAS is shown on the claim and is not spread across the service lines.
 - Negative adjustment amounts are classified from the code and marked as likely reversals. That path is not what the sample files are for.
 - It is not a HIPAA-covered workflow. Do not upload real remittances.

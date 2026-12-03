@@ -12,8 +12,10 @@ code, at claim level and at service level, and uses those amounts. The
 library is still what identifies the claims and the lines those adjustments
 belong to.
 
-One transaction set per file. A second ST in the same file is a known gap
-of the library and is not reassembled here.
+One transaction set per file. The library does not split a file at ST, so a
+file with a second ST is rejected with a RemitParseError instead of being
+read as one merged set.
+The segment terminator is read from the ISA header when one is present.
 """
 
 from __future__ import annotations
@@ -53,18 +55,46 @@ def parse_path(path: str | Path) -> Remittance:
 
 
 def parse_text(text: str, source_name: str = "upload") -> Remittance:
-    text = text.lstrip("\ufeff")
+    text = _normalize_terminator(text.lstrip("\ufeff"))
     if "ST*835" not in text and "ST|835" not in text:
         raise RemitParseError(
             "This file does not contain an ST*835 transaction set."
         )
+    if "~" not in text:
+        raise RemitParseError(
+            "Could not find where the segments end. This app expects segments "
+            "to end with ~, or with the terminator declared in a standard "
+            "106-character ISA header."
+        )
+    _require_single_transaction_set(text)
     trace, raw_claims, warnings = _walk_cas(text)
+    # edi-835-parser checks required segments lazily, with assert, when a
+    # property such as payer or patient is first read. Everything that reads
+    # the library objects stays inside this block so those failures surface
+    # as RemitParseError instead of a traceback.
     try:
         library_set = _library_transaction(text)
+        remit = _build_remittance(
+            library_set, raw_claims, trace, warnings, source_name
+        )
     except RemitParseError:
         raise
     except Exception as exc:
         raise RemitParseError(_library_failure_message(exc)) from exc
+    _add_balance_warnings(remit)
+    return remit
+
+
+def _build_remittance(
+    library_set, raw_claims, trace, warnings: list[str], source_name: str
+) -> Remittance:
+    _require_one_organization(library_set, "payer", "N1*PR")
+    _require_one_organization(library_set, "payee", "N1*PE")
+    if library_set.financial_information is None:
+        raise RemitParseError(
+            "This 835 has no payment segment (BPR), so the payment amount and "
+            "date are unknown."
+        )
 
     if len(library_set.claims) != len(raw_claims):
         warnings.append(
@@ -91,7 +121,7 @@ def parse_text(text: str, source_name: str = "upload") -> Remittance:
         raw = raw_claims[index] if raw_claims else None
         claims.append(_build_claim(library_claim, raw, warnings))
 
-    remit = Remittance(
+    return Remittance(
         source_name=source_name,
         payer=str(payer.name),
         payer_id=_id_text(payer.identification_code),
@@ -108,8 +138,62 @@ def parse_text(text: str, source_name: str = "upload") -> Remittance:
         claims=claims,
         warnings=warnings,
     )
-    _add_balance_warnings(remit)
-    return remit
+
+
+_ISA_LENGTH = 106
+
+
+def _normalize_terminator(text: str) -> str:
+    """Rewrite the segment terminator declared in ISA to ~.
+
+    edi-835-parser always splits on ~. ISA is fixed width, so the character
+    after its 106th position is the file's real terminator. If the file
+    declares another terminator and also uses ~ inside the data, rewriting
+    would corrupt it, so that case is rejected.
+    """
+    stripped = text.lstrip()
+    if not stripped.startswith("ISA") or len(stripped) < _ISA_LENGTH:
+        return text
+    separator = stripped[3]
+    header = stripped[: _ISA_LENGTH - 1]
+    if header.count(separator) != 16:
+        return text
+    terminator = stripped[_ISA_LENGTH - 1]
+    if terminator == "~":
+        return text
+    if terminator.isalnum() or terminator in (" ", separator):
+        raise RemitParseError(
+            "The ISA header is not the standard 106 characters, so the segment "
+            "terminator could not be read from it."
+        )
+    if "~" in stripped:
+        raise RemitParseError(
+            f"The ISA header declares {terminator!r} as the segment terminator, "
+            "but the file also contains ~. This app cannot safely read it."
+        )
+    return stripped.replace(terminator, "~")
+
+
+def _require_single_transaction_set(text: str) -> None:
+    count = sum(1 for segment in _segments(text) if _split(segment)[0].strip() == "ST")
+    if count > 1:
+        raise RemitParseError(
+            f"This file has {count} transaction sets (ST segments). This app "
+            "reads one transaction set per file. Split the file so each part "
+            "has one ST through SE, and upload each part separately."
+        )
+
+
+def _require_one_organization(library_set, kind: str, segment: str) -> None:
+    found = sum(
+        1 for item in library_set.organizations if item.organization.type == kind
+    )
+    if found == 0:
+        raise RemitParseError(f"This 835 has no {kind} segment ({segment}).")
+    if found > 1:
+        raise RemitParseError(
+            f"This 835 has {found} {kind} segments ({segment}). Exactly one is expected."
+        )
 
 
 def _library_failure_message(exc: Exception) -> str:
